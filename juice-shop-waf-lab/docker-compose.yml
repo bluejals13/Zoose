@@ -1,0 +1,79 @@
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    container_name: juice-shop
+    networks: [lab]
+    expose: ["3000"]
+    restart: unless-stopped
+
+  waf:
+    image: owasp/modsecurity-crs:nginx
+    container_name: juice-shop-waf
+    depends_on:
+      - juice-shop
+    environment:
+      BACKEND: "http://juice-shop:3000"
+      SERVER_NAME: "localhost"
+      PORT: "8080"
+      SSL_PORT: "8443"
+      NGINX_ALWAYS_TLS_REDIRECT: "on"
+      MODSEC_RULE_ENGINE: "On"
+      PARANOIA: "1"
+      ANOMALY_INBOUND: "5"
+      ANOMALY_OUTBOUND: "4"
+      ACCESSLOG: "/var/log/nginx/access.log"
+      ERRORLOG: "/var/log/nginx/error.log"
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: "host.docker.internal:24224"
+        fluentd-async: "true"
+        tag: "waf.access"
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./certs/server.crt:/etc/nginx/conf/server.crt:ro
+      - ./certs/server.key:/etc/nginx/conf/server.key:ro
+      - waf-logs:/var/log/nginx
+      - ./modsecurity/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
+      - modsec-logs:/var/log/modsecurity
+    networks: [lab]
+    restart: unless-stopped
+
+  fluent-bit:
+    image: cr.fluentbit.io/fluent/fluent-bit:3.2
+    container_name: juice-shop-fluent-bit
+    depends_on: [archive]
+    env_file:
+      - .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "24224:24224"
+    volumes:
+      - ./fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./fluent-bit/parsers.conf:/fluent-bit/etc/parsers.conf:ro
+      - ./fluent-bit/normalize.lua:/fluent-bit/etc/normalize.lua:ro
+      - fluentbit_buffer:/var/log/fluent-bit/buffer
+    networks: [lab]
+    restart: unless-stopped
+
+  archive:
+    build: ./archive
+    container_name: juice-shop-jsonl-archive
+    environment:
+      ARCHIVE_DIR: /archive
+      MAX_BODY_BYTES: "10485760"
+    volumes:
+      - ./data/archive:/archive
+    networks: [lab]
+    restart: unless-stopped
+
+networks:
+  lab:
+    driver: bridge
+
+volumes:
+  waf-logs:
+  modsec-logs:
+  fluentbit_buffer:

@@ -1,0 +1,7 @@
+certs/server.key
+certs/server.crt
+data/archive/*
+!data/archive/.gitkeep
+
+.env
+env.txt
